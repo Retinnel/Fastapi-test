@@ -3,6 +3,7 @@ import logging
 import asyncio
 from typing import Annotated, List
 import asyncpg
+from fastapi import HTTPException
 
 from fastapi import FastAPI, Header, Depends
 from fastapi.responses import FileResponse
@@ -16,6 +17,7 @@ from app.models.feedback import Feedback
 from app.models.user_create import UserCreate
 from app.models.common_headers import CommonHeaders
 from app.models.item import Item, UserDB
+from app.models.ToDo import ToDoTask
 from app.database import get_db_connection
 
 app = FastAPI()
@@ -103,6 +105,28 @@ async def get_db_info(db: asyncpg.Connection = Depends(get_db_connection)):
     return users
 
 
+@app.get("/todo-get-all-tasks", response_model=List[ToDoTask])
+async def get_all_tasks(db: asyncpg.Connection = Depends(get_db_connection)):
+    rows = await db.fetch(("""
+                     SELECT * FROM todo
+                     """))
+    tasks = [dict(row) for row in rows]
+    return tasks
+
+
+@app.get("/todo-get-task/{taskid}", response_model=ToDoTask)
+async def get_task_by_id(taskid: int, db: asyncpg.Connection = Depends(get_db_connection)):
+    row = await db.fetchrow("SELECT * FROM todo WHERE id = $1", taskid)
+
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Task with id {taskid} not found")
+
+    # Преобразуем Row в словарь, затем в Pydantic модель
+    task_dict = dict(row)
+    task = ToDoTask(**task_dict)
+    return task
+
+
 @app.post("/send_feedback")
 async def send_feedback(feedback: Feedback):
     feedback_db.append({"name": feedback.name, "message": feedback.message})
@@ -154,3 +178,27 @@ async def create_user(userdb: UserDB, db: asyncpg.Connection = Depends(get_db_co
         userdb.password,
     )
     return {"message": "User created!"}
+
+
+@app.post("/todo-add-task")
+async def create_item(task: ToDoTask, db: asyncpg.Connection = Depends(get_db_connection)):
+    await db.execute(
+        """
+        INSERT INTO todo(name, description) VALUES($1, $2)
+    """,
+        task.name,
+        task.description,
+    )
+    return {"message": "Task added successfully!"}
+
+
+@app.post("/todo-change-completion")
+async def create_item(task: ToDoTask, db: asyncpg.Connection = Depends(get_db_connection)):
+    await db.execute(
+        """
+        UPDATE todo SET completed = $1 WHERE name = $2
+    """,
+        task.completed,
+        task.name,
+    )
+    return {"message": "Task completion changed successfully!"}
